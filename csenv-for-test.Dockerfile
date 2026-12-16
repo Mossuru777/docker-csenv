@@ -5,7 +5,8 @@
 # *** DO NOT PUBLISH AS A DOCKER IMAGE ***
 #
 ################################################################################
-FROM mossuru777/csenv:latest AS base_csenv-for-test
+ARG CSENV_BASE_IMAGE=docker.io/mossuru777/csenv:latest
+FROM ${CSENV_BASE_IMAGE} AS base_csenv-for-test
 
 # Echoing dummy ARGs for cache control of builds
 ARG CHROME_VERSION="(not set)"
@@ -30,9 +31,7 @@ RUN echo "Chrome Version: ${CHROME_VERSION}" > /dev/null \
 
 # Install Google Chrome
     && apt-get -q -y install --no-install-recommends \
-         gnupg \
          fonts-ipafont \
-    && wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | apt-key add - \
     && wget -q -O /tmp/google-chrome-stable_current_amd64.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
     && apt-get -q -y install --no-install-recommends /tmp/google-chrome-stable_current_amd64.deb \
     && rm /tmp/google-chrome-stable_current_amd64.deb \
@@ -55,17 +54,14 @@ FROM base_csenv-for-test AS base_csenv-for-test-litespeed
 
 # Install & Setup LiteSpeed
 ENV DEBIAN_FRONTEND noninteractive
-RUN echo "deb http://rpms.litespeedtech.com/debian/ bookworm main" | tee /etc/apt/sources.list.d/lst_debian_repo.list \
-    && echo "#deb http://rpms.litespeedtech.com/edge/debian/ bookworm main" | tee -a /etc/apt/sources.list.d/lst_debian_repo.list \
-    && wget -O /etc/apt/trusted.gpg.d/lst_debian_repo.gpg http://rpms.litespeedtech.com/debian/lst_debian_repo.gpg \
-    && wget -O /etc/apt/trusted.gpg.d/lst_repo.gpg http://rpms.litespeedtech.com/debian/lst_repo.gpg \
+RUN install -d -m 0755 /etc/apt/keyrings \
+    && curl -fsSLo /etc/apt/keyrings/lst_debian_repo.gpg https://rpms.litespeedtech.com/debian/lst_debian_repo.gpg \
+    && curl -fsSLo /etc/apt/keyrings/lst_repo.gpg https://rpms.litespeedtech.com/debian/lst_repo.gpg \
+    && echo 'deb [signed-by=/etc/apt/keyrings/lst_debian_repo.gpg,/etc/apt/keyrings/lst_repo.gpg] https://rpms.litespeedtech.com/debian/ trixie main' > /etc/apt/sources.list.d/lst_debian_repo.list \
     && apt-get -q update \
     && apt-get -q -y install --no-install-recommends \
          openlitespeed \
-#--- workaround for "[STDERR] PHP Notice:  Undefined index: LS_AI_MIME_TYPE in /usr/local/lsws/share/autoindex/default.php on line 299"
-    && cp -a /usr/local/lsws/share/autoindex/default.php /usr/local/lsws/share/autoindex/default.php.orig \
-    && sed -i -e "s@^\(\$mime_type = \$_SERVER\['LS_AI_MIME_TYPE'\]\);@\\1 ?? null;@" /usr/local/lsws/share/autoindex/default.php \
-#-------------------------------------------------------------------------------
+         lsphp83 \
     && mv /usr/local/lsws/conf/httpd_config.conf /usr/local/lsws/conf/httpd_config.conf.orig \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/*
@@ -92,6 +88,7 @@ RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
     && ln -s /usr/local/bin/perl /usr/bin/perl \
 
 # Make entrypoint script executable
+    && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh
 
 # Switch User to www-data
@@ -100,7 +97,7 @@ USER www-data
 
 # Define entrypoint and default command (Start LiteSpeed Webserver and then watch error logs.)
 ENTRYPOINT ["entrypoint.sh"]
-CMD ["/usr/bin/tail", "-F", "/usr/local/lsws/logs/stderr.log", "/usr/local/lsws/logs/error.log"]
+CMD ["sudo", "/usr/bin/tail", "-F", "/usr/local/lsws/logs/stderr.log", "/usr/local/lsws/logs/error.log"]
 
 # Define mountable directories
 VOLUME ["/var/www/html"]
@@ -181,7 +178,7 @@ RUN apt-get -q update \
 # CSEnv for Test with Apache for General
 # Stage Name: csenv-for-test-apache-general
 ################################################################################
-FROM base_csenv-for-test AS csenv-for-test-apache-general
+FROM base_csenv-for-test-apache AS csenv-for-test-apache-general
 
 # Copy entrypoint script
 COPY apache/entrypoint.sh /usr/bin/
@@ -195,6 +192,7 @@ RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
     && ln -s /usr/local/bin/perl /usr/bin/perl \
 
 # Make entrypoint script executable
+    && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh
 
 # Switch User to www-data

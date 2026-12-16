@@ -2,7 +2,8 @@
 # CSEnv
 # Stage Name: csenv
 ################################################################################
-FROM mossuru777/perl:5.26.3-bookworm
+ARG PERL_BASE_IMAGE=docker.io/mossuru777/perl:5.26.3-trixie
+FROM ${PERL_BASE_IMAGE}
 MAINTAINER Mossuru777 "mossuru777@gmail.com"
 
 COPY perl/cpanfile /tmp/
@@ -21,12 +22,12 @@ RUN apt-get -q update \
 # Install ImageMagick & PerlMagick
     && apt-get -q -y autoremove \
       imagemagick \
-      imagemagick-6.q16 \
-      imagemagick-6-common \
+      imagemagick-7.q16 \
+      imagemagick-7-common \
     && apt-get -y install --no-install-recommends \
          libgif7 \
          libgif-dev \
-         libpng16-16 \
+         libpng16-16t64 \
          libpng-dev \
     && curl -sSL https://github.com/ImageMagick/ImageMagick6/archive/refs/tags/6.9.10-86.tar.gz -o /tmp/imagemagick-6.9.10-86.tar.gz \
     && echo '82c585b4d1fa599a5fd510342c552c20e6b0edab4d837a62aaaed34b5b356890 /tmp/imagemagick-6.9.10-86.tar.gz' | sha256sum -c - \
