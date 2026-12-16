@@ -36,6 +36,13 @@ RUN echo "Chrome Version: ${CHROME_VERSION}" > /dev/null \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/*
 
+# Route CGI shebangs to the bundled Perl while keeping Debian's perl-base.
+COPY perl/cgi-perl /usr/local/libexec/csenv-cgi-perl
+RUN sed -i 's/\r$//' /usr/local/libexec/csenv-cgi-perl \
+    && chmod 0755 /usr/local/libexec/csenv-cgi-perl \
+    && dpkg-divert --local --rename --divert /usr/bin/perl.debian --add /usr/bin/perl \
+    && ln -s /usr/local/libexec/csenv-cgi-perl /usr/bin/perl
+
 
 
 ################################################################################
