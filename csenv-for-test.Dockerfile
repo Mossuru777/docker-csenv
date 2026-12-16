@@ -71,32 +71,16 @@ COPY litespeed/vhconf.conf /usr/local/lsws/conf/vhosts/www/vhconf.conf
 ################################################################################
 FROM base_csenv-for-test-litespeed AS csenv-for-test-litespeed-general
 
-# Copy entrypoint script
 COPY litespeed/entrypoint.sh /usr/bin/
-
-# Configure User www-data to allow sudo
-RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
-    && echo 'Defaults    env_keep += "DEBIAN_FRONTEND"' >> /etc/sudoers.d/env_keep \
-# Move Perl location
-    && mv /usr/bin/perl /usr/bin/perl.orig \
-    && ln -s /usr/local/bin/perl /usr/bin/perl \
-# Make entrypoint script executable
-    && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
+RUN sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh
 
-# Switch User to www-data
 WORKDIR /var/www
-USER www-data
-
-# Define entrypoint and default command (Start LiteSpeed Webserver and then watch error logs.)
 ENTRYPOINT ["entrypoint.sh"]
-CMD ["sudo", "/usr/bin/tail", "-F", "/usr/local/lsws/logs/stderr.log", "/usr/local/lsws/logs/error.log"]
+CMD ["serve"]
 
 # Define mountable directories
 VOLUME ["/var/www/html"]
-
-# Expose LiteSpeed WebAdmin Port
-EXPOSE 7080
 
 # Expose LiteSpeed WebServer Port
 EXPOSE 80
@@ -125,10 +109,7 @@ RUN useradd --uid=3434 --user-group --create-home circleci \
          nkf \
          zip \
     && apt-get -q clean \
-    && rm -rf /var/lib/apt/lists/* \
-# Move Perl location
-    && mv /usr/bin/perl /usr/bin/perl.orig \
-    && ln -s /usr/local/bin/perl /usr/bin/perl
+    && rm -rf /var/lib/apt/lists/*
 
 # Set Environment Variables for CircleCI
 ENV PATH=/home/circleci/bin:/home/circleci/.local/bin:$PATH
@@ -171,26 +152,14 @@ RUN apt-get -q update \
 ################################################################################
 FROM base_csenv-for-test-apache AS csenv-for-test-apache-general
 
-# Copy entrypoint script
 COPY apache/entrypoint.sh /usr/bin/
+RUN sed -i 's/\r$//' /usr/bin/entrypoint.sh \
+    && chmod +x /usr/bin/entrypoint.sh \
+    && ln -sf /dev/stderr /var/log/apache2/error.log
 
-# Configure User www-data to allow sudo
-RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
-    && echo 'Defaults    env_keep += "DEBIAN_FRONTEND"' >> /etc/sudoers.d/env_keep \
-# Move Perl location
-    && mv /usr/bin/perl /usr/bin/perl.orig \
-    && ln -s /usr/local/bin/perl /usr/bin/perl \
-# Make entrypoint script executable
-    && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
-    && chmod +x /usr/bin/entrypoint.sh
-
-# Switch User to www-data
 WORKDIR /var/www
-USER www-data
-
-# Define default command (Start Apache Webserver and then watch error logs.)
 ENTRYPOINT ["entrypoint.sh"]
-CMD ["sudo", "/usr/bin/tail", "-F", "/var/log/apache2/error.log"]
+CMD ["serve"]
 
 # Define mountable directories
 VOLUME ["/var/www/html"]
@@ -222,10 +191,7 @@ RUN useradd --uid=3434 --user-group --create-home circleci \
          nkf \
          zip \
     && apt-get -q clean \
-    && rm -rf /var/lib/apt/lists/* \
-# Move Perl location
-    && mv /usr/bin/perl /usr/bin/perl.orig \
-    && ln -s /usr/local/bin/perl /usr/bin/perl
+    && rm -rf /var/lib/apt/lists/*
 
 # Set Environment Variables for CircleCI
 ENV PATH=/home/circleci/bin:/home/circleci/.local/bin:$PATH
