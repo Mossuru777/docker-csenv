@@ -6,6 +6,8 @@ on:
       - main
   repository_dispatch:
     types: [chrome-update]
+  schedule:
+    - cron: '23 19 * * *'
   workflow_dispatch:
     inputs:
       force-build-csenv:
@@ -16,76 +18,111 @@ on:
 
 jobs:
   csenv:
-    name: Build and Push csenv:latest (csenv)
+    name: Build csenv
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      published-digest: ${{ steps.compare.outputs.published-digest }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
-      - name: Restore cpanfile File Hash at Last Build
-        id: restore-last-cpanfile-hash
-        uses: actions/cache@v4
-        with:
-          path: ~/cpanfile_hash
-          key: cpanfile_hash
-
-      - name: Create Directory to Store Hash if cache missing
-        if: steps.restore-last-cpanfile-hash.outputs.cache-hit != 'true'
-        run: mkdir -p ~/cpanfile_hash && touch ~/cpanfile_hash/last
-
-      - name: Compare cpanfile Hash
-        id: compare-cpanfile-hash
-        run: |
-          current_hash="$(sha512sum ./perl/cpanfile | awk '{print $1}')"
-          echo "current-hash=${current_hash}" >> $GITHUB_OUTPUT
-
-          last_hash="$(cat ~/cpanfile_hash/last)"
-
-          if [[ "${current_hash}" == "${last_hash}" ]]; then
-            need_build="false"
-          else
-            need_build="true"
-          fi
-          echo "need-build=${need_build}" >> $GITHUB_OUTPUT
-
-          echo "*** Hash Compare Status for ./perl/cpanfile ***"
-          echo "Current: ${current_hash}"
-          echo "Last: ${last_hash}"
-          echo "Need Build: ${need_build}"
-
       - name: Login to Docker Hub
-        if: steps.compare-cpanfile-hash.outputs.need-build == 'true' || github.event.inputs.force-build-csenv
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
 
       - name: Set up Docker Buildx
-        if: steps.compare-cpanfile-hash.outputs.need-build == 'true' || github.event.inputs.force-build-csenv
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
-      - name: Build and Push Image to Docker Hub
-        id: build-and-push-image
-        if: steps.compare-cpanfile-hash.outputs.need-build == 'true' || github.event.inputs.force-build-csenv
-        uses: docker/build-push-action@v6
+      - name: Compare upstream and published image metadata
+        id: compare
+        shell: bash
+        env:
+          IMAGE: docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv:latest
+          FORCE_BUILD: ${{ inputs.force-build-csenv || false }}
+        run: |
+          base_image="$(sed -n 's/^ARG PERL_BASE_IMAGE=//p' csenv.Dockerfile)"
+          base_manifest="$(docker buildx imagetools inspect "$base_image")"
+          base_digest="$(awk '/^Digest:/ {print $2; exit}' <<< "$base_manifest")"
+          [[ "$base_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          inputs_hash="$(sha256sum csenv.Dockerfile perl/cpanfile | sha256sum | cut -d ' ' -f 1)"
+
+          published_image_digest=""
+          if published_manifest="$(docker buildx imagetools inspect "$IMAGE" 2>&1)"; then
+            published_image_digest="$(awk '/^Digest:/ {print $2; exit}' <<< "$published_manifest")"
+            [[ "$published_image_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            published="$(docker buildx imagetools inspect --raw "${IMAGE%:*}@$published_image_digest")"
+            published_digest="$(jq -r '.annotations["org.opencontainers.image.base.digest"] // ""' <<< "$published")"
+            published_hash="$(jq -r '.annotations["io.github.mossuru777.csenv.inputs-hash"] // ""' <<< "$published")"
+          elif [[ "$published_manifest" =~ (manifest[[:space:]]unknown|not[[:space:]]found) ]]; then
+            published_digest=""
+            published_hash=""
+          else
+            printf '%s\n' "$published_manifest" >&2
+            exit 1
+          fi
+
+          need_build=false
+          if [[ "$FORCE_BUILD" == true || "$base_digest" != "$published_digest" || "$inputs_hash" != "$published_hash" ]]; then
+            need_build=true
+          fi
+          {
+            echo "base-image=$base_image"
+            echo "base-digest=$base_digest"
+            echo "inputs-hash=$inputs_hash"
+            echo "need-build=$need_build"
+            echo "published-digest=$published_image_digest"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build OCI image
+        if: steps.compare.outputs.need-build == 'true'
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv.Dockerfile
           context: .
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:latest
+          build-args: |
+            PERL_BASE_IMAGE=${{ steps.compare.outputs.base-image }}@${{ steps.compare.outputs.base-digest }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.oci.tar
+          provenance: true
+          annotations: |
+            index:org.opencontainers.image.base.name=${{ steps.compare.outputs.base-image }}
+            index:org.opencontainers.image.base.digest=${{ steps.compare.outputs.base-digest }}
+            index:io.github.mossuru777.csenv.inputs-hash=${{ steps.compare.outputs.inputs-hash }}
           cache-from: type=gha,scope=csenv
           cache-to: type=gha,scope=csenv
 
-      - name: Store cpanfile File Hash
-        if: steps.build-and-push-image.conclusion == 'success'
-        run: echo -n '${{ steps.compare-cpanfile-hash.outputs.current-hash }}' > ~/cpanfile_hash/last
+      - name: Upload OCI image
+        id: upload
+        if: steps.compare.outputs.need-build == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: csenv-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.oci.tar
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
 
-      - name: Trigger Downstream (docker-csenv-for-dev) Image Build
-        if: steps.build-and-push-image.conclusion == 'success'
-        uses: peter-evans/repository-dispatch@v3
+  publish-csenv:
+    name: Publish csenv:latest
+    needs: csenv
+    uses: ./.github/workflows/publish-docker-image.yml
+    with:
+      artifact-id: ${{ needs.csenv.outputs.artifact-id }}
+      tag: latest
+      existing-digest: ${{ needs.csenv.outputs.published-digest }}
+    secrets: inherit
+
+  notify-downstream:
+    name: Trigger downstream development image build
+    needs: publish-csenv
+    if: needs.publish-csenv.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: peter-evans/repository-dispatch@v4.0.1
         with:
           token: ${{ secrets.REPO_ACCESS_TOKEN }}
           repository: mossuru777/docker-csenv-for-dev
@@ -98,7 +135,7 @@ jobs:
       version: ${{ steps.fetcher.outputs.version }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
@@ -109,25 +146,27 @@ jobs:
   base_csenv-for-test:
     name: Base Image Build (base_csenv-for-test)
     needs:
-      - csenv
+      - publish-csenv
       - fetch-chrome-latest-version
+    if: github.event_name != 'schedule' || needs.publish-csenv.outputs.published == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
       - name: Build Image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv-for-test.Dockerfile
           context: .
           target: base_csenv-for-test
           build-args: |
+            CSENV_BASE_IMAGE=docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv@${{ needs.publish-csenv.outputs.digest }}
             CHROME_VERSION=${{ needs.fetch-chrome-latest-version.outputs.version }}
           push: false
           cache-from: type=gha,scope=csenv
@@ -136,193 +175,269 @@ jobs:
   base_csenv-for-test-litespeed:
     name: Base Image Build (base_csenv-for-test-litespeed)
     needs:
+      - publish-csenv
       - base_csenv-for-test
       - fetch-chrome-latest-version
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
       - name: Build Image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv-for-test.Dockerfile
           context: .
           target: base_csenv-for-test-litespeed
           build-args: |
+            CSENV_BASE_IMAGE=docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv@${{ needs.publish-csenv.outputs.digest }}
             CHROME_VERSION=${{ needs.fetch-chrome-latest-version.outputs.version }}
           push: false
           cache-from: type=gha,scope=csenv-for-test
           cache-to: type=gha,scope=csenv-for-test-litespeed
 
   csenv-for-test-litespeed-general:
-    name: Build and Push csenv:test-litespeed-general-latest (csenv-for-test-litespeed-general)
+    name: Build csenv-for-test-litespeed-general
     needs:
+      - publish-csenv
       - base_csenv-for-test-litespeed
       - fetch-chrome-latest-version
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
-      - name: Build and Push Image to Docker Hub
-        uses: docker/build-push-action@v6
+      - name: Build OCI image
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv-for-test.Dockerfile
           context: .
           target: csenv-for-test-litespeed-general
           build-args: |
+            CSENV_BASE_IMAGE=docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv@${{ needs.publish-csenv.outputs.digest }}
             CHROME_VERSION=${{ needs.fetch-chrome-latest-version.outputs.version }}
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-litespeed-general-latest
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-litespeed-general-${{ needs.fetch-chrome-latest-version.outputs.version }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.oci.tar
+          provenance: true
           cache-from: type=gha,scope=csenv-for-test-litespeed
 
-  csenv-for-test-litespeed-circleci:
-    name: Build and Push csenv:test-litespeed-circleci-latest (csenv-for-test-litespeed-circleci)
+      - name: Upload OCI image
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: csenv-for-test-litespeed-general-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.oci.tar
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-test-litespeed-general:
+    name: Publish csenv:test-litespeed-general
     needs:
+      - csenv-for-test-litespeed-general
+      - fetch-chrome-latest-version
+    uses: ./.github/workflows/publish-docker-image.yml
+    with:
+      artifact-id: ${{ needs.csenv-for-test-litespeed-general.outputs.artifact-id }}
+      tag: test-litespeed-general-latest
+      version-tag: test-litespeed-general-${{ needs.fetch-chrome-latest-version.outputs.version }}
+    secrets: inherit
+
+  csenv-for-test-litespeed-circleci:
+    name: Build csenv-for-test-litespeed-circleci
+    needs:
+      - publish-csenv
       - base_csenv-for-test-litespeed
       - fetch-chrome-latest-version
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
-      - name: Build and Push Image to Docker Hub
-        uses: docker/build-push-action@v6
+      - name: Build OCI image
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv-for-test.Dockerfile
           context: .
           target: csenv-for-test-litespeed-circleci
           build-args: |
+            CSENV_BASE_IMAGE=docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv@${{ needs.publish-csenv.outputs.digest }}
             CHROME_VERSION=${{ needs.fetch-chrome-latest-version.outputs.version }}
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-litespeed-circleci-latest
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-litespeed-circleci-${{ needs.fetch-chrome-latest-version.outputs.version }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.oci.tar
+          provenance: true
           cache-from: type=gha,scope=csenv-for-test-litespeed
+
+      - name: Upload OCI image
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: csenv-for-test-litespeed-circleci-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.oci.tar
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-test-litespeed-circleci:
+    name: Publish csenv:test-litespeed-circleci
+    needs:
+      - csenv-for-test-litespeed-circleci
+      - fetch-chrome-latest-version
+    uses: ./.github/workflows/publish-docker-image.yml
+    with:
+      artifact-id: ${{ needs.csenv-for-test-litespeed-circleci.outputs.artifact-id }}
+      tag: test-litespeed-circleci-latest
+      version-tag: test-litespeed-circleci-${{ needs.fetch-chrome-latest-version.outputs.version }}
+    secrets: inherit
 
   base_csenv-for-test-apache:
     name: Base Image Build (base_csenv-for-test-apache)
     needs:
+      - publish-csenv
       - base_csenv-for-test
       - fetch-chrome-latest-version
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
       - name: Build Image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv-for-test.Dockerfile
           context: .
           target: base_csenv-for-test-apache
           build-args: |
+            CSENV_BASE_IMAGE=docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv@${{ needs.publish-csenv.outputs.digest }}
             CHROME_VERSION=${{ needs.fetch-chrome-latest-version.outputs.version }}
           push: false
           cache-from: type=gha,scope=csenv-for-test
           cache-to: type=gha,scope=csenv-for-test-apache
 
   csenv-for-test-apache-general:
-    name: Build and Push csenv:test-apache-general-latest (csenv-for-test-apache-general)
+    name: Build csenv-for-test-apache-general
     needs:
+      - publish-csenv
       - base_csenv-for-test-apache
       - fetch-chrome-latest-version
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
-      - name: Build and Push Image to Docker Hub
-        uses: docker/build-push-action@v6
+      - name: Build OCI image
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv-for-test.Dockerfile
           context: .
           target: csenv-for-test-apache-general
           build-args: |
+            CSENV_BASE_IMAGE=docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv@${{ needs.publish-csenv.outputs.digest }}
             CHROME_VERSION=${{ needs.fetch-chrome-latest-version.outputs.version }}
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-apache-general-latest
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-apache-general-${{ needs.fetch-chrome-latest-version.outputs.version }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.oci.tar
+          provenance: true
           cache-from: type=gha,scope=csenv-for-test-apache
 
-  csenv-for-test-apache-circleci:
-    name: Build and Push csenv:test-apache-circleci-latest (csenv-for-test-apache-circleci)
+      - name: Upload OCI image
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: csenv-for-test-apache-general-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.oci.tar
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-test-apache-general:
+    name: Publish csenv:test-apache-general
     needs:
+      - csenv-for-test-apache-general
+      - fetch-chrome-latest-version
+    uses: ./.github/workflows/publish-docker-image.yml
+    with:
+      artifact-id: ${{ needs.csenv-for-test-apache-general.outputs.artifact-id }}
+      tag: test-apache-general-latest
+      version-tag: test-apache-general-${{ needs.fetch-chrome-latest-version.outputs.version }}
+    secrets: inherit
+
+  csenv-for-test-apache-circleci:
+    name: Build csenv-for-test-apache-circleci
+    needs:
+      - publish-csenv
       - base_csenv-for-test-apache
       - fetch-chrome-latest-version
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
 
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_PERSONAL_ACCESS_TOKEN }}
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
 
-      - name: Build and Push Image to Docker Hub
-        uses: docker/build-push-action@v6
+      - name: Build OCI image
+        uses: docker/build-push-action@v7.4.0
         with:
           file: ./csenv-for-test.Dockerfile
           context: .
           target: csenv-for-test-apache-circleci
           build-args: |
+            CSENV_BASE_IMAGE=docker.io/${{ secrets.DOCKER_HUB_USERNAME }}/csenv@${{ needs.publish-csenv.outputs.digest }}
             CHROME_VERSION=${{ needs.fetch-chrome-latest-version.outputs.version }}
-          push: true
-          tags: |
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-apache-circleci-latest
-            ${{ secrets.DOCKER_HUB_USERNAME }}/csenv:test-apache-circleci-${{ needs.fetch-chrome-latest-version.outputs.version }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.oci.tar
+          provenance: true
           cache-from: type=gha,scope=csenv-for-test-apache
+
+      - name: Upload OCI image
+        id: upload
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: csenv-for-test-apache-circleci-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.oci.tar
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-test-apache-circleci:
+    name: Publish csenv:test-apache-circleci
+    needs:
+      - csenv-for-test-apache-circleci
+      - fetch-chrome-latest-version
+    uses: ./.github/workflows/publish-docker-image.yml
+    with:
+      artifact-id: ${{ needs.csenv-for-test-apache-circleci.outputs.artifact-id }}
+      tag: test-apache-circleci-latest
+      version-tag: test-apache-circleci-${{ needs.fetch-chrome-latest-version.outputs.version }}
+    secrets: inherit
