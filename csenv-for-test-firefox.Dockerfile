@@ -11,20 +11,16 @@ FROM ${CSENV_BASE_IMAGE} AS base_csenv-for-test
 # Echoing dummy ARGs for cache control of builds
 ARG FIREFOX_VERSION="(not set)"
 RUN echo "Firefox Version: ${FIREFOX_VERSION}" > /dev/null \
-
 # Create /var/www/html
     && mkdir -p /var/www/html \
-
 # Install common packages
     && apt-get -q update \
     && apt-get -q -y install --no-install-recommends \
          sudo \
-
 # Install Node.js (LTS)
     && curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
     && apt-get -q -y install --no-install-recommends \
          nodejs \
-
 # Install Mozilla Firefox
     && wget -q -O /tmp/firefox-stable_latest_ja_amd64.tar.xz "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=ja" \
     && apt-get -q -y install --no-install-recommends \
@@ -39,7 +35,6 @@ RUN echo "Firefox Version: ${FIREFOX_VERSION}" > /dev/null \
     && tar -xJf /tmp/firefox-stable_latest_ja_amd64.tar.xz -C /opt \
     && rm /tmp/firefox-stable_latest_ja_amd64.tar.xz \
     && ln -s /opt/firefox/firefox /usr/local/bin/firefox \
-
 # Clean up Apt Cache
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/*
@@ -56,7 +51,7 @@ RUN echo "Firefox Version: ${FIREFOX_VERSION}" > /dev/null \
 FROM base_csenv-for-test AS base_csenv-for-test-litespeed
 
 # Install & Setup LiteSpeed
-ENV DEBIAN_FRONTEND noninteractive
+ENV DEBIAN_FRONTEND=noninteractive
 RUN install -d -m 0755 /etc/apt/keyrings \
     && curl -fsSLo /etc/apt/keyrings/lst_debian_repo.gpg https://rpms.litespeedtech.com/debian/lst_debian_repo.gpg \
     && curl -fsSLo /etc/apt/keyrings/lst_repo.gpg https://rpms.litespeedtech.com/debian/lst_repo.gpg \
@@ -85,11 +80,9 @@ COPY litespeed/entrypoint.sh /usr/bin/
 # Configure User www-data to allow sudo
 RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
     && echo 'Defaults    env_keep += "DEBIAN_FRONTEND"' >> /etc/sudoers.d/env_keep \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl \
-
 # Make entrypoint script executable
     && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh
@@ -136,7 +129,6 @@ RUN useradd --uid=3434 --user-group --create-home circleci \
          zip \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/* \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl
@@ -168,7 +160,6 @@ RUN apt-get -q update \
          apache2 \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/* \
-
 # Enable site configuration
     && a2enmod cgi \
     && a2dissite 000-default \
@@ -189,11 +180,9 @@ COPY apache/entrypoint.sh /usr/bin/
 # Configure User www-data to allow sudo
 RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
     && echo 'Defaults    env_keep += "DEBIAN_FRONTEND"' >> /etc/sudoers.d/env_keep \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl \
-
 # Make entrypoint script executable
     && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh
@@ -237,7 +226,6 @@ RUN useradd --uid=3434 --user-group --create-home circleci \
          zip \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/* \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl

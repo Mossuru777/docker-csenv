@@ -11,15 +11,12 @@ FROM ${CSENV_BASE_IMAGE} AS base_csenv-for-test
 # Echoing dummy ARGs for cache control of builds
 ARG CHROME_VERSION="(not set)"
 RUN echo "Chrome Version: ${CHROME_VERSION}" > /dev/null \
-
 # Create /var/www/html
     && mkdir -p /var/www/html \
-
 # Install common packages
     && apt-get -q update \
     && apt-get -q -y install --no-install-recommends \
          sudo \
-
 # Install Node.js (20, LTS) \
     && apt-get -y install ca-certificates curl gnupg \
     && mkdir -p /etc/apt/keyrings \
@@ -28,7 +25,6 @@ RUN echo "Chrome Version: ${CHROME_VERSION}" > /dev/null \
     && apt-get update \
     && apt-get -y install --no-install-recommends \
          nodejs \
-
 # Install Google Chrome
     && apt-get -q -y install --no-install-recommends \
          fonts-ipafont \
@@ -36,7 +32,6 @@ RUN echo "Chrome Version: ${CHROME_VERSION}" > /dev/null \
     && apt-get -q -y install --no-install-recommends /tmp/google-chrome-stable_current_amd64.deb \
     && rm /tmp/google-chrome-stable_current_amd64.deb \
     && sed -i -e 's/"\$HERE\/chrome" "\$@"/"$HERE\/chrome" "--disable-gpu" "$@"/' /opt/google/chrome/google-chrome \
-
 # Clean up Apt Cache
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/*
@@ -53,7 +48,7 @@ RUN echo "Chrome Version: ${CHROME_VERSION}" > /dev/null \
 FROM base_csenv-for-test AS base_csenv-for-test-litespeed
 
 # Install & Setup LiteSpeed
-ENV DEBIAN_FRONTEND noninteractive
+ENV DEBIAN_FRONTEND=noninteractive
 RUN install -d -m 0755 /etc/apt/keyrings \
     && curl -fsSLo /etc/apt/keyrings/lst_debian_repo.gpg https://rpms.litespeedtech.com/debian/lst_debian_repo.gpg \
     && curl -fsSLo /etc/apt/keyrings/lst_repo.gpg https://rpms.litespeedtech.com/debian/lst_repo.gpg \
@@ -82,11 +77,9 @@ COPY litespeed/entrypoint.sh /usr/bin/
 # Configure User www-data to allow sudo
 RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
     && echo 'Defaults    env_keep += "DEBIAN_FRONTEND"' >> /etc/sudoers.d/env_keep \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl \
-
 # Make entrypoint script executable
     && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh
@@ -133,7 +126,6 @@ RUN useradd --uid=3434 --user-group --create-home circleci \
          zip \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/* \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl
@@ -165,7 +157,6 @@ RUN apt-get -q update \
          apache2 \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/* \
-
 # Enable site configuration
     && a2enmod cgi \
     && a2dissite 000-default \
@@ -186,11 +177,9 @@ COPY apache/entrypoint.sh /usr/bin/
 # Configure User www-data to allow sudo
 RUN echo 'www-data ALL=NOPASSWD: ALL' >> /etc/sudoers.d/50-www-data \
     && echo 'Defaults    env_keep += "DEBIAN_FRONTEND"' >> /etc/sudoers.d/env_keep \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl \
-
 # Make entrypoint script executable
     && sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh
@@ -234,7 +223,6 @@ RUN useradd --uid=3434 --user-group --create-home circleci \
          zip \
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/* \
-
 # Move Perl location
     && mv /usr/bin/perl /usr/bin/perl.orig \
     && ln -s /usr/local/bin/perl /usr/bin/perl

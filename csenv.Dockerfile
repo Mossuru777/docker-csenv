@@ -4,13 +4,13 @@
 ################################################################################
 ARG PERL_BASE_IMAGE=docker.io/mossuru777/perl:5.26.3-trixie
 FROM ${PERL_BASE_IMAGE}
-MAINTAINER Mossuru777 "mossuru777@gmail.com"
+LABEL org.opencontainers.image.authors="Mossuru777 <mossuru777@gmail.com>"
 
 COPY perl/cpanfile /tmp/
 
 # Setup
-ENV DEBIAN_FRONTEND noninteractive
-ENV TZ Asia/Tokyo
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Asia/Tokyo
 RUN apt-get -q update \
     && apt-get -q -y install --no-install-recommends \
          sed \
@@ -18,7 +18,6 @@ RUN apt-get -q update \
          tzdata \
     && sed -i -e 's/^# *\(ja_JP.UTF-8.*\)/\1/' /etc/locale.gen \
     && locale-gen \
-
 # Install ImageMagick & PerlMagick
     && apt-get -q -y autoremove \
       imagemagick \
@@ -40,11 +39,9 @@ RUN apt-get -q update \
     && cd /root \
     && rm -fr /usr/src/imagemagick \
     && ldconfig \
-
 # Clean up Apt Cache
     && apt-get -q clean \
     && rm -rf /var/lib/apt/lists/* \
-
 # Install CPAN modules
     && cpanm --notest --installdeps /tmp \
     && rm -fr /root/.cpanm /tmp/**
