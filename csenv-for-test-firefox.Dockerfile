@@ -165,6 +165,7 @@ FROM base_csenv-for-test-apache AS csenv-for-test-apache-general
 COPY apache/entrypoint.sh /usr/bin/
 RUN sed -i 's/\r$//' /usr/bin/entrypoint.sh \
     && chmod +x /usr/bin/entrypoint.sh \
+    && ln -sf /dev/stdout /var/log/apache2/access.log \
     && ln -sf /dev/stderr /var/log/apache2/error.log
 
 WORKDIR /var/www

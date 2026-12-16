@@ -2,8 +2,10 @@
 set -e
 
 if [[ $# -eq 0 || $1 == serve ]]; then
-    # Keep the package's regular log files visible in container logs.
-    tail -F /usr/local/lsws/logs/stderr.log /usr/local/lsws/logs/error.log &
+    log_dir=/usr/local/lsws/logs
+    touch "$log_dir/access.log" "$log_dir/error.log" "$log_dir/stderr.log"
+    tail -q -F "$log_dir/access.log" &
+    tail -q -F "$log_dir/error.log" "$log_dir/stderr.log" >&2 &
     exec /usr/local/lsws/bin/openlitespeed -n
 fi
 
